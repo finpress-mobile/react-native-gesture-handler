@@ -1,3 +1,7 @@
+buildscript {
+    ext.isStandaloneProject = (project == rootProject)
+}
+
 plugins {
     id "com.android.library"
 }
@@ -14,23 +18,25 @@ android {
         main.java.srcDirs += 'lib/src/main/java'
     }
 }
-    
-repositories {
-    if (project == rootProject) {
-        maven { url "https://a8c-libs.s3.amazonaws.com/android/react-native-mirror" }
-    } else {
-        // When building as a dep, the RN's maven repo is locally in the node_modules folder
-        def nodeModulesPath = "${project.buildDir}/../../node_modules/"
-        maven { url "${nodeModulesPath}/react-native/android" }
-    }
 
-    google()
-    jcenter()
-    mavenCentral()
+allprojects {
+    repositories {
+        if (isStandaloneProject) {
+            maven { url "https://a8c-libs.s3.amazonaws.com/android/react-native-mirror" }
+        } else {
+            // When building as a dep, the RN's maven repo is locally in the node_modules folder
+            def nodeModulesPath = "${project.buildDir}/../../node_modules/"
+            maven { url "${nodeModulesPath}/react-native/android" }
+        }
+
+        google()
+        jcenter()
+        mavenCentral()
+    }
 }
 
 dependencies {
-    if (project == rootProject) {
+    if (isStandaloneProject) {
         // If this is the root project (e.g. Jitpack), specify a version
         implementation 'com.facebook.react:react-native:0.64.0'
     } else {
