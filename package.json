@@ -1,6 +1,6 @@
 {
   "name": "react-native-gesture-handler",
-  "version": "1.10.1-wp",
+  "version": "1.10.3-wp",
   "description": "Experimental implementation of a new declarative API for gesture handling in react-native",
   "scripts": {
     "prepare": "bob build",
@@ -70,7 +70,7 @@
     "@types/jest": "^26.0.19",
     "@types/hammerjs": "^2.0.38",
     "@types/react": "^17.0.0",
-    "@types/react-native": "^0.63.49",
+    "@types/react-native": "^0.64.2",
     "@types/react-test-renderer": "^17.0.0",
     "@typescript-eslint/eslint-plugin": "^4.10.0",
     "@typescript-eslint/parser": "^4.10.0",
@@ -94,7 +94,7 @@
     "react-native-web": "^0.11.7",
     "react-test-renderer": "16.8.6",
     "release-it": "^13.6.5",
-    "typescript": "^4.1.2"
+    "typescript": "4.1.2"
   },
   "lint-staged": {
     "*.{ts,tsx}": [
