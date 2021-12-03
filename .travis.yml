@@ -13,7 +13,7 @@ matrix:
 
     #   branches:
     #     only:
-    #       - master
+    #       - trunk
 
     #   cache: yarn
 
@@ -87,7 +87,7 @@ matrix:
 
       branches:
         only:
-          - master
+          - trunk
 
       cache: yarn
 
