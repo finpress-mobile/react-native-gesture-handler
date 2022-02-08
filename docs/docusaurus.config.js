@@ -28,7 +28,7 @@ module.exports = {
           path: 'docs',
           sidebarPath: require.resolve('./sidebars.js'),
           editUrl:
-            'https://github.com/software-mansion/react-native-gesture-handler/tree/master/docs',
+            'https://github.com/software-mansion/react-native-gesture-handler/tree/main/docs',
         },
         theme: {
           customCss: require.resolve('./src/css/custom.css'),
@@ -37,6 +37,13 @@ module.exports = {
     ],
   ],
   themeConfig: {
+    algolia: {
+      apiKey: 'd738e28e9c67a26dd7933b011fe2b9e4',
+      indexName: 'react-native-gesture-handler',
+
+      contextualSearch: true,
+      searchParameters: {},
+    },
     colorMode: { disableSwitch: true },
     prism: {
       theme: {
@@ -132,6 +139,10 @@ module.exports = {
         //     })),
         //   ],
         // },
+        {
+          type: 'docsVersionDropdown',
+          position: 'left',
+        },
         {
           href:
             'https://github.com/software-mansion/react-native-gesture-handler',
