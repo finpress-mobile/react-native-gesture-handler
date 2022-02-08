@@ -4,7 +4,7 @@
     "esModuleInterop": true,
     "jsx": "react-native",
     "lib": ["esnext"],
-    "types": [],
+    "types": ["node", "jest"],
     "module": "esnext",
     "moduleResolution": "node",
     "resolveJsonModule": true,
@@ -13,6 +13,7 @@
     "target": "esnext",
     "declaration": true,
     "declarationMap": false,
+    "outDir": "lib/typescript",
 
     "noStrictGenericChecks": false,
     "forceConsistentCasingInFileNames": true,
@@ -20,5 +21,5 @@
     "noUnusedParameters": true,
     "noUnusedLocals": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "jestSetup.js"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "jestSetup.js"],
 }
