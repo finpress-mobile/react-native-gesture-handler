@@ -7,18 +7,18 @@ buildscript {
 
     repositories {
         mavenCentral()
+        google()
     }
 
     dependencies {
+        classpath("com.android.tools.build:gradle:4.1.0")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version")
     }
 }
 
-plugins {
-    id "com.android.library"
-    id "kotlin-android"
-    id "maven-publish"
-}
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'maven-publish'
 
 // Check whether Reanimated 2.3 or higher is installed alongside Gesture Handler
 def shouldUseCommonInterfaceFromReanimated() {
@@ -36,6 +36,7 @@ def shouldUseCommonInterfaceFromReanimated() {
 
 repositories {
     mavenCentral()
+    google()
 }
 
 android {
