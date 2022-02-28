@@ -1,15 +1,26 @@
 package com.swmansion.gesturehandler
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.MotionEvent.PointerCoords
 import android.view.MotionEvent.PointerProperties
 import android.view.View
+import android.view.Window
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.UiThreadUtil
+import com.facebook.react.bridge.WritableArray
+import com.facebook.react.uimanager.PixelUtil
+import com.swmansion.gesturehandler.react.RNGestureHandlerTouchEvent
+import java.lang.IllegalStateException
 import java.util.*
 
 open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestureHandlerT>> {
   private val trackedPointerIDs = IntArray(MAX_POINTERS_COUNT)
-  private var trackedPointersCount = 0
+  private var trackedPointersIDsCount = 0
+  private val windowOffset = IntArray(2) { 0 }
   var tag = 0
   var view: View? = null
     private set
@@ -23,14 +34,29 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     private set
   var isEnabled = true
     private set
+  var usesDeviceEvents = false
 
-  private var mHitSlop: FloatArray? = null
+  var changedTouchesPayload: WritableArray? = null
+    private set
+  var allTouchesPayload: WritableArray? = null
+    private set
+  var touchEventType = RNGestureHandlerTouchEvent.EVENT_UNDETERMINED
+    private set
+  var trackedPointersCount = 0
+    private set
+  private val trackedPointers: Array<PointerData?> = Array(MAX_POINTERS_COUNT) { null }
+  var needsPointerData = false
+
+
+  private var hitSlop: FloatArray? = null
   var eventCoalescingKey: Short = 0
     private set
   var lastAbsolutePositionX = 0f
     private set
   var lastAbsolutePositionY = 0f
     private set
+
+  private var manualActivation = false
 
   private var lastEventOffsetX = 0f
   private var lastEventOffsetY = 0f
@@ -47,27 +73,32 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
   protected inline fun applySelf(block: ConcreteGestureHandlerT.() -> Unit): ConcreteGestureHandlerT =
     self().apply { block() }
 
-  // set and accessed only by the orchestrator
+  // properties set and accessed only by the orchestrator
   var activationIndex = 0
-
-  // set and accessed only by the orchestrator
   var isActive = false
-
-  // set and accessed only by the orchestrator
   var isAwaiting = false
+  var shouldResetProgress = false
 
   open fun dispatchStateChange(newState: Int, prevState: Int) {
     onTouchEventListener?.onStateChange(self(), newState, prevState)
   }
 
-  open fun dispatchTouchEvent(event: MotionEvent) {
-    onTouchEventListener?.onTouchEvent(self(), event)
+  open fun dispatchHandlerUpdate(event: MotionEvent) {
+    onTouchEventListener?.onHandlerUpdate(self(), event)
+  }
+
+  open fun dispatchTouchEvent() {
+    if (changedTouchesPayload != null) {
+      onTouchEventListener?.onTouchEvent(self())
+    }
   }
 
   open fun resetConfig() {
+    needsPointerData = false
+    manualActivation = false
     shouldCancelWhenOutside = false
     isEnabled = true
-    mHitSlop = null
+    hitSlop = null
   }
 
   fun hasCommonPointers(other: GestureHandler<*>): Boolean {
@@ -83,7 +114,10 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     applySelf { this.shouldCancelWhenOutside = shouldCancelWhenOutside }
 
   fun setEnabled(enabled: Boolean): ConcreteGestureHandlerT = applySelf {
-    if (view != null) {
+    // Don't cancel handler when not changing the value of the isEnabled, executing it always caused
+    // handlers to be cancelled on re-render because that's the moment when the config is updated.
+    // If the enabled prop "changed" from true to true the handler would get cancelled.
+    if (view != null && isEnabled != enabled) {
       // If view is set then handler is in "active" state. In that case we want to "cancel" handler
       // when it changes enabled state so that it gets cleared from the orchestrator
       UiThreadUtil.runOnUiThread { cancel() }
@@ -91,19 +125,22 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     isEnabled = enabled
   }
 
+  fun setManualActivation(manualActivation: Boolean): ConcreteGestureHandlerT =
+      applySelf { this.manualActivation = manualActivation }
+
   fun setHitSlop(
     leftPad: Float, topPad: Float, rightPad: Float, bottomPad: Float,
     width: Float, height: Float,
   ): ConcreteGestureHandlerT = applySelf {
-    if (mHitSlop == null) {
-      mHitSlop = FloatArray(6)
+    if (hitSlop == null) {
+      hitSlop = FloatArray(6)
     }
-    mHitSlop!![HIT_SLOP_LEFT_IDX] = leftPad
-    mHitSlop!![HIT_SLOP_TOP_IDX] = topPad
-    mHitSlop!![HIT_SLOP_RIGHT_IDX] = rightPad
-    mHitSlop!![HIT_SLOP_BOTTOM_IDX] = bottomPad
-    mHitSlop!![HIT_SLOP_WIDTH_IDX] = width
-    mHitSlop!![HIT_SLOP_HEIGHT_IDX] = height
+    hitSlop!![HIT_SLOP_LEFT_IDX] = leftPad
+    hitSlop!![HIT_SLOP_TOP_IDX] = topPad
+    hitSlop!![HIT_SLOP_RIGHT_IDX] = rightPad
+    hitSlop!![HIT_SLOP_BOTTOM_IDX] = bottomPad
+    hitSlop!![HIT_SLOP_WIDTH_IDX] = width
+    hitSlop!![HIT_SLOP_HEIGHT_IDX] = height
     require(!(hitSlopSet(width) && hitSlopSet(leftPad) && hitSlopSet(rightPad))) { "Cannot have all of left, right and width defined" }
     require(!(hitSlopSet(width) && !hitSlopSet(leftPad) && !hitSlopSet(rightPad))) { "When width is set one of left or right pads need to be defined" }
     require(!(hitSlopSet(height) && hitSlopSet(bottomPad) && hitSlopSet(topPad))) { "Cannot have all of top, bottom and height defined" }
@@ -120,15 +157,34 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
   fun prepare(view: View?, orchestrator: GestureHandlerOrchestrator?) {
     check(!(this.view != null || this.orchestrator != null)) { "Already prepared or hasn't been reset" }
     Arrays.fill(trackedPointerIDs, -1)
-    trackedPointersCount = 0
+    trackedPointersIDsCount = 0
     state = STATE_UNDETERMINED
     this.view = view
     this.orchestrator = orchestrator
+
+    val decorView = getWindow(view?.context)?.decorView
+    if (decorView != null) {
+      val frame = Rect()
+      decorView.getWindowVisibleDisplayFrame(frame)
+      windowOffset[0] = frame.left
+      windowOffset[1] = frame.top
+    } else {
+      windowOffset[0] = 0
+      windowOffset[1] = 0
+    }
+  }
+
+  private fun getWindow(context: Context?): Window? {
+    if (context == null) return null
+    if (context is Activity) return context.window
+    if (context is ContextWrapper) return getWindow(context.baseContext)
+
+    return null
   }
 
   private fun findNextLocalPointerId(): Int {
     var localPointerId = 0
-    while (localPointerId < trackedPointersCount) {
+    while (localPointerId < trackedPointersIDsCount) {
       var i = 0
       while (i < trackedPointerIDs.size) {
         if (trackedPointerIDs[i] == localPointerId) {
@@ -147,19 +203,19 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
   fun startTrackingPointer(pointerId: Int) {
     if (trackedPointerIDs[pointerId] == -1) {
       trackedPointerIDs[pointerId] = findNextLocalPointerId()
-      trackedPointersCount++
+      trackedPointersIDsCount++
     }
   }
 
   fun stopTrackingPointer(pointerId: Int) {
     if (trackedPointerIDs[pointerId] != -1) {
       trackedPointerIDs[pointerId] = -1
-      trackedPointersCount--
+      trackedPointersIDsCount--
     }
   }
 
   private fun needAdapt(event: MotionEvent): Boolean {
-    if (event.pointerCount != trackedPointersCount) {
+    if (event.pointerCount != trackedPointersIDsCount) {
       return true
     }
 
@@ -182,7 +238,7 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
       actionIndex = event.actionIndex
       val actionPointer = event.getPointerId(actionIndex)
       action = if (trackedPointerIDs[actionPointer] != -1) {
-        if (trackedPointersCount == 1) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_POINTER_DOWN
+        if (trackedPointersIDsCount == 1) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_POINTER_DOWN
       } else {
         MotionEvent.ACTION_MOVE
       }
@@ -190,12 +246,12 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
       actionIndex = event.actionIndex
       val actionPointer = event.getPointerId(actionIndex)
       action = if (trackedPointerIDs[actionPointer] != -1) {
-        if (trackedPointersCount == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP
+        if (trackedPointersIDsCount == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP
       } else {
         MotionEvent.ACTION_MOVE
       }
     }
-    initPointerProps(trackedPointersCount)
+    initPointerProps(trackedPointersIDsCount)
     var count = 0
     val oldX = event.x
     val oldY = event.y
@@ -205,9 +261,9 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     while (index < size) {
       val origPointerId = event.getPointerId(index)
       if (trackedPointerIDs[origPointerId] != -1) {
-        event.getPointerProperties(index, sPointerProps[count])
-        sPointerProps[count]!!.id = trackedPointerIDs[origPointerId]
-        event.getPointerCoords(index, sPointerCoords[count])
+        event.getPointerProperties(index, pointerProps[count])
+        pointerProps[count]!!.id = trackedPointerIDs[origPointerId]
+        event.getPointerCoords(index, pointerCoords[count])
         if (index == actionIndex) {
           action = action or (count shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
         }
@@ -215,32 +271,62 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
       }
       index++
     }
-    val result = MotionEvent.obtain(
-      event.downTime,
-      event.eventTime,
-      action,
-      count,
-      sPointerProps,  /* props are copied and hence it is safe to use static array here */
-      sPointerCoords,  /* same applies to coords */
-      event.metaState,
-      event.buttonState,
-      event.xPrecision,
-      event.yPrecision,
-      event.deviceId,
-      event.edgeFlags,
-      event.source,
-      event.flags)
+
+    // introduced in 1.11.0, remove if crashes are not reported
+    if(pointerProps.isEmpty()|| pointerCoords.isEmpty()){
+      throw IllegalStateException("pointerCoords.size=${pointerCoords.size}, pointerProps.size=${pointerProps.size}")
+    }
+
+    val result: MotionEvent
+    try {
+      result = MotionEvent.obtain(
+        event.downTime,
+        event.eventTime,
+        action,
+        count,
+        pointerProps,  /* props are copied and hence it is safe to use static array here */
+        pointerCoords,  /* same applies to coords */
+        event.metaState,
+        event.buttonState,
+        event.xPrecision,
+        event.yPrecision,
+        event.deviceId,
+        event.edgeFlags,
+        event.source,
+        event.flags
+      )
+    } catch (e: IllegalArgumentException) {
+      throw AdaptEventException(this, event, e)
+    }
     event.setLocation(oldX, oldY)
     result.setLocation(oldX, oldY)
     return result
   }
+
+  // exception to help debug https://github.com/software-mansion/react-native-gesture-handler/issues/1188
+  class AdaptEventException(
+    handler: GestureHandler<*>,
+    event: MotionEvent,
+    e: IllegalArgumentException
+  ) : Exception("""
+    handler: ${handler::class.simpleName}
+    state: ${handler.state}
+    view: ${handler.view}
+    orchestrator: ${handler.orchestrator}
+    isEnabled: ${handler.isEnabled}
+    isActive: ${handler.isActive}
+    isAwaiting: ${handler.isAwaiting}
+    trackedPointersCount: ${handler.trackedPointersCount}
+    trackedPointers: ${handler.trackedPointerIDs.joinToString(separator = ", ")}
+    while handling event: $event
+  """.trimIndent(), e) {}
 
   fun handle(origEvent: MotionEvent) {
     if (!isEnabled
       || state == STATE_CANCELLED
       || state == STATE_FAILED
       || state == STATE_END
-      || trackedPointersCount < 1) {
+      || trackedPointersIDsCount < 1) {
       return
     }
     val event = adaptEvent(origEvent)
@@ -266,18 +352,173 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     }
   }
 
+  private fun dispatchTouchDownEvent(event: MotionEvent) {
+    changedTouchesPayload = null
+    touchEventType = RNGestureHandlerTouchEvent.EVENT_TOUCH_DOWN
+    val pointerId = event.getPointerId(event.actionIndex)
+    val offsetX = event.rawX - event.x
+    val offsetY = event.rawY - event.y
+
+    trackedPointers[pointerId] = PointerData(
+        pointerId,
+        event.getX(event.actionIndex),
+        event.getY(event.actionIndex),
+        event.getX(event.actionIndex) + offsetX - windowOffset[0],
+        event.getY(event.actionIndex) + offsetY - windowOffset[1],
+    )
+    trackedPointersCount++
+    addChangedPointer(trackedPointers[pointerId]!!)
+    extractAllPointersData()
+
+    dispatchTouchEvent()
+  }
+
+  private fun dispatchTouchUpEvent(event: MotionEvent) {
+    extractAllPointersData()
+    changedTouchesPayload = null
+    touchEventType = RNGestureHandlerTouchEvent.EVENT_TOUCH_UP
+    val pointerId = event.getPointerId(event.actionIndex)
+    val offsetX = event.rawX - event.x
+    val offsetY = event.rawY - event.y
+
+    trackedPointers[pointerId] = PointerData(
+        pointerId,
+        event.getX(event.actionIndex),
+        event.getY(event.actionIndex),
+        event.getX(event.actionIndex) + offsetX - windowOffset[0],
+        event.getY(event.actionIndex) + offsetY - windowOffset[1],
+    )
+    addChangedPointer(trackedPointers[pointerId]!!)
+    trackedPointers[pointerId] = null
+    trackedPointersCount--
+
+    dispatchTouchEvent()
+  }
+
+  private fun dispatchTouchMoveEvent(event: MotionEvent) {
+    changedTouchesPayload = null
+    touchEventType = RNGestureHandlerTouchEvent.EVENT_TOUCH_MOVE
+    val offsetX = event.rawX - event.x
+    val offsetY = event.rawY - event.y
+    var pointersAdded = 0
+
+    for (i in 0 until event.pointerCount) {
+      val pointerId = event.getPointerId(i)
+      val pointer = trackedPointers[pointerId] ?: continue
+
+      if (pointer.x != event.getX(i) || pointer.y != event.getY(i)) {
+        pointer.x = event.getX(i)
+        pointer.y = event.getY(i)
+        pointer.absoluteX = event.getX(i) + offsetX - windowOffset[0]
+        pointer.absoluteY = event.getY(i) + offsetY - windowOffset[1]
+
+        addChangedPointer(pointer)
+        pointersAdded++
+      }
+    }
+
+    // only data about pointers that have changed their position is sent, it makes no sense to send
+    // an empty move event (especially when this method is called during down/up event and there is
+    // only info about one pointer)
+    if (pointersAdded > 0) {
+      extractAllPointersData()
+      dispatchTouchEvent()
+    }
+  }
+
+  fun updatePointerData(event: MotionEvent) {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+      dispatchTouchDownEvent(event)
+      dispatchTouchMoveEvent(event)
+    } else if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_POINTER_UP) {
+      dispatchTouchMoveEvent(event)
+      dispatchTouchUpEvent(event)
+    } else if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+      dispatchTouchMoveEvent(event)
+    }
+  }
+
+  private fun extractAllPointersData() {
+    allTouchesPayload = null
+
+    for (pointerData in trackedPointers) {
+      if (pointerData != null) {
+        addPointerToAll(pointerData)
+      }
+    }
+  }
+
+  private fun cancelPointers() {
+    touchEventType = RNGestureHandlerTouchEvent.EVENT_TOUCH_CANCELLED
+    changedTouchesPayload = null
+    extractAllPointersData()
+
+    for (pointer in trackedPointers) {
+      pointer?.let {
+        addChangedPointer(it)
+      }
+    }
+
+    trackedPointersCount = 0
+    trackedPointers.fill(null)
+
+    dispatchTouchEvent()
+  }
+
+  private fun addChangedPointer(pointerData: PointerData) {
+    if (changedTouchesPayload == null) {
+      changedTouchesPayload = Arguments.createArray()
+    }
+
+    changedTouchesPayload!!.pushMap(createPointerData(pointerData))
+  }
+
+  private fun addPointerToAll(pointerData: PointerData) {
+    if (allTouchesPayload == null) {
+      allTouchesPayload = Arguments.createArray()
+    }
+
+    allTouchesPayload!!.pushMap(createPointerData(pointerData))
+  }
+
+  private fun createPointerData(pointerData: PointerData) = Arguments.createMap().apply {
+    putInt("id", pointerData.pointerId)
+    putDouble("x", PixelUtil.toDIPFromPixel(pointerData.x).toDouble())
+    putDouble("y", PixelUtil.toDIPFromPixel(pointerData.y).toDouble())
+    putDouble("absoluteX", PixelUtil.toDIPFromPixel(pointerData.absoluteX).toDouble())
+    putDouble("absoluteY", PixelUtil.toDIPFromPixel(pointerData.absoluteY).toDouble())
+  }
+
+  fun consumeChangedTouchesPayload(): WritableArray? {
+    val result = changedTouchesPayload
+    changedTouchesPayload = null
+    return result
+  }
+
+  fun consumeAllTouchesPayload(): WritableArray? {
+    val result = allTouchesPayload
+    allTouchesPayload = null
+    return result
+  }
+
   private fun moveToState(newState: Int) {
     UiThreadUtil.assertOnUiThread()
     if (state == newState) {
       return
     }
+
+    // if there are tracked pointers and the gesture is about to end, send event cancelling all pointers
+    if (trackedPointersCount > 0 && (newState == STATE_END || newState == STATE_CANCELLED || newState == STATE_FAILED)) {
+      cancelPointers()
+    }
+
     val oldState = state
     state = newState
     if (state == STATE_ACTIVE) {
       // Generate a unique coalescing-key each time the gesture-handler becomes active. All events will have
       // the same coalescing-key allowing EventDispatcher to coalesce RNGestureHandlerEvents when events are
       // generated faster than they can be treated by JS thread
-      eventCoalescingKey = sNextEventCoalescingKey++
+      eventCoalescingKey = nextEventCoalescingKey++
     }
     orchestrator!!.onHandlerStateChange(this, newState, oldState)
     onStateChange(newState, oldState)
@@ -288,7 +529,7 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
       && state != STATE_FAILED
       && state != STATE_CANCELLED
       && state != STATE_END
-      && trackedPointersCount > 0
+      && trackedPointersIDsCount > 0
   }
 
   open fun shouldRequireToWaitForFailure(handler: GestureHandler<*>): Boolean {
@@ -328,11 +569,11 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     var top = 0f
     var right = view!!.width.toFloat()
     var bottom = view.height.toFloat()
-    if (mHitSlop != null) {
-      val padLeft = mHitSlop!![HIT_SLOP_LEFT_IDX]
-      val padTop = mHitSlop!![HIT_SLOP_TOP_IDX]
-      val padRight = mHitSlop!![HIT_SLOP_RIGHT_IDX]
-      val padBottom = mHitSlop!![HIT_SLOP_BOTTOM_IDX]
+    if (hitSlop != null) {
+      val padLeft = hitSlop!![HIT_SLOP_LEFT_IDX]
+      val padTop = hitSlop!![HIT_SLOP_TOP_IDX]
+      val padRight = hitSlop!![HIT_SLOP_RIGHT_IDX]
+      val padBottom = hitSlop!![HIT_SLOP_BOTTOM_IDX]
       if (hitSlopSet(padLeft)) {
         left -= padLeft
       }
@@ -345,8 +586,8 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
       if (hitSlopSet(padBottom)) {
         bottom += padBottom
       }
-      val width = mHitSlop!![HIT_SLOP_WIDTH_IDX]
-      val height = mHitSlop!![HIT_SLOP_HEIGHT_IDX]
+      val width = hitSlop!![HIT_SLOP_WIDTH_IDX]
+      val height = hitSlop!![HIT_SLOP_HEIGHT_IDX]
       if (hitSlopSet(width)) {
         if (!hitSlopSet(padLeft)) {
           left = right - width
@@ -378,8 +619,10 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     }
   }
 
-  fun activate() {
-    if (state == STATE_UNDETERMINED || state == STATE_BEGAN) {
+  fun activate() = activate(force = false)
+
+  open fun activate(force: Boolean) {
+    if ((!manualActivation || force) && (state == STATE_UNDETERMINED || state == STATE_BEGAN)) {
       moveToState(STATE_ACTIVE)
     }
   }
@@ -396,6 +639,10 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     }
   }
 
+  // responsible for resetting the state of handler upon activation (may be called more than once
+  // if the handler is waiting for failure of other one)
+  open fun resetProgress() {}
+
   protected open fun onHandle(event: MotionEvent) {
     moveToState(STATE_FAILED)
   }
@@ -407,7 +654,11 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     view = null
     orchestrator = null
     Arrays.fill(trackedPointerIDs, -1)
+    trackedPointersIDsCount = 0
+
     trackedPointersCount = 0
+    trackedPointers.fill(null)
+    touchEventType = RNGestureHandlerTouchEvent.EVENT_UNDETERMINED
     onReset()
   }
 
@@ -425,6 +676,11 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     get() = lastAbsolutePositionX - lastEventOffsetX
   val lastRelativePositionY: Float
     get() = lastAbsolutePositionY - lastEventOffsetY
+
+  val lastPositionInWindowX: Float
+    get() = lastAbsolutePositionX - windowOffset[0]
+  val lastPositionInWindowY: Float
+    get() = lastAbsolutePositionY - windowOffset[1]
 
   companion object {
     const val STATE_UNDETERMINED = 0
@@ -445,22 +701,22 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
     const val DIRECTION_UP = 4
     const val DIRECTION_DOWN = 8
     private const val MAX_POINTERS_COUNT = 12
-    private lateinit var sPointerProps: Array<PointerProperties?>
-    private lateinit var sPointerCoords: Array<PointerCoords?>
+    private lateinit var pointerProps: Array<PointerProperties?>
+    private lateinit var pointerCoords: Array<PointerCoords?>
     private fun initPointerProps(size: Int) {
       var size = size
-      if (!::sPointerProps.isInitialized) {
-        sPointerProps = arrayOfNulls(MAX_POINTERS_COUNT)
-        sPointerCoords = arrayOfNulls(MAX_POINTERS_COUNT)
+      if (!::pointerProps.isInitialized) {
+        pointerProps = arrayOfNulls(MAX_POINTERS_COUNT)
+        pointerCoords = arrayOfNulls(MAX_POINTERS_COUNT)
       }
-      while (size > 0 && sPointerProps[size - 1] == null) {
-        sPointerProps[size - 1] = PointerProperties()
-        sPointerCoords[size - 1] = PointerCoords()
+      while (size > 0 && pointerProps[size - 1] == null) {
+        pointerProps[size - 1] = PointerProperties()
+        pointerCoords[size - 1] = PointerCoords()
         size--
       }
     }
 
-    private var sNextEventCoalescingKey: Short = 0
+    private var nextEventCoalescingKey: Short = 0
     private fun hitSlopSet(value: Float): Boolean {
       return !java.lang.Float.isNaN(value)
     }
@@ -477,4 +733,12 @@ open class GestureHandler<ConcreteGestureHandlerT : GestureHandler<ConcreteGestu
       return null
     }
   }
+
+  private data class PointerData(
+    val pointerId: Int,
+    var x: Float,
+    var y: Float,
+    var absoluteX: Float,
+    var absoluteY: Float
+  )
 }
