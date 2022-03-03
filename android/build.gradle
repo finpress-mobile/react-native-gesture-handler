@@ -1,10 +1,42 @@
+import groovy.json.JsonSlurper
+
 buildscript {
     ext.isStandaloneProject = (project == rootProject)
+
+    def kotlin_version = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : project.properties['RNGH_kotlinVersion']
+
+    repositories {
+        mavenCentral()
+        google()
+    }
+
+    dependencies {
+        classpath("com.android.tools.build:gradle:4.1.0")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version")
+    }
 }
 
-plugins {
-    id "com.android.library"
-    id "maven-publish"
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+apply plugin: 'maven-publish'
+
+// Check whether Reanimated 2.3 or higher is installed alongside Gesture Handler
+def shouldUseCommonInterfaceFromReanimated() {
+    def reanimated = rootProject.subprojects.find { it.name == 'react-native-reanimated' };
+    if (reanimated != null) {
+        def inputFile = new File(reanimated.projectDir, '../package.json')
+        def json = new JsonSlurper().parseText(inputFile.text)
+        def reanimatedVersion = json.version as String
+        def (major, minor, patch) = reanimatedVersion.tokenize('.')
+        return Integer.parseInt(major) == 2 && Integer.parseInt(minor) >= 3
+    } else {
+        return false
+    }
+}
+
+repositories {
+    mavenCentral()
+    google()
 }
 
 android {
@@ -17,6 +49,19 @@ android {
 
     sourceSets {
         main.java.srcDirs += 'lib/src/main/java'
+
+        // Include "common/" only when it's not provided by Reanimated to mitigate
+        // multiple definitions of the same class preventing build
+        if (!shouldUseCommonInterfaceFromReanimated()) {
+            main.java.srcDirs += 'common/src/main/java'
+        }
+    }
+
+    packagingOptions {
+        // Exclude files to avoid 'duplicate files during packaging' errors
+        // when building an app that incorporates this package as a dependency
+        exclude 'META-INF/android_release.kotlin_module'
+
     }
 }
 
@@ -36,7 +81,15 @@ allprojects {
     }
 }
 
+def kotlin_version = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : project.properties['RNGH_kotlinVersion']
+
 dependencies {
+    //noinspection GradleDynamicVersion
+    if (shouldUseCommonInterfaceFromReanimated()) {
+        // Include Reanimated as dependency to load the common interface
+        implementation project(':react-native-reanimated')
+    }
+    // implementation 'com.facebook.react:react-native:+'
     if (isStandaloneProject) {
         // If this is the root project (e.g. Jitpack), specify a version
         implementation 'com.facebook.react:react-native:0.66.2'
@@ -44,6 +97,9 @@ dependencies {
         //noinspection GradleDynamicVersion
         api "com.facebook.react:react-native:+"
     }
+    implementation 'androidx.appcompat:appcompat:1.2.0'
+    implementation "androidx.core:core-ktx:1.6.0"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
 }
 
 afterEvaluate {
