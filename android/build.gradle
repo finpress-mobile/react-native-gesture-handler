@@ -20,7 +20,9 @@ def shouldUseCommonInterfaceFromReanimated() {
         def (major, minor, patch) = reanimatedVersion.tokenize('.')
         return Integer.parseInt(major) == 2 && Integer.parseInt(minor) >= 3
     } else {
-        return false
+        // In Gutenberg, we use a Reanimated version higher than 2.3. Therefore, we have to
+        // assure that the common interface is always used to prevent duplicating the class.
+        return true;
     }
 }
 
@@ -70,7 +72,11 @@ dependencies {
     //noinspection GradleDynamicVersion
     if (shouldUseCommonInterfaceFromReanimated()) {
         // Include Reanimated as dependency to load the common interface
-        implementation project(':react-native-reanimated')
+        if (isStandaloneProject) {
+            implementation "com.github.wordpress-mobile:react-native-reanimated:2.4.1-wp-1"
+        } else {
+            implementation project(':react-native-reanimated')
+        }
     }
     // implementation 'com.facebook.react:react-native:+'
     if (isStandaloneProject) {
