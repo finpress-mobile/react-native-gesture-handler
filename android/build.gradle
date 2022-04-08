@@ -148,13 +148,18 @@ dependencies {
     if (isNewArchitectureEnabled()) {
         implementation project(':ReactAndroid')
     } else {
-        implementation 'com.facebook.react:react-native:0.66.2'
+        if (isStandaloneProject) {
+            // If this is the root project (e.g. Jitpack), specify a version
+            implementation 'com.facebook.react:react-native:0.66.2'
+        } else {
+            implementation 'com.facebook.react:react-native:+'
+        }
     }
 
     if (shouldUseCommonInterfaceFromReanimated()) {
         // Include Reanimated as dependency to load the common interface
         if (isStandaloneProject) {
-            implementation "com.github.wordpress-mobile:react-native-reanimated:2.4.1-wp-1" {
+            implementation ("com.github.wordpress-mobile:react-native-reanimated:2.4.1-wp-1") {
                 exclude group:'com.facebook.fbjni' // resolves "Duplicate class com.facebook.jni.CppException"
             }
         } else {
