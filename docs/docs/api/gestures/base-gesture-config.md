@@ -29,7 +29,17 @@ Specifying `width` or `height` is useful if we only want the gesture to activate
 
 ### `withRef(ref)`
 
-Sets a ref to the gesture object, allowing for interoperability with the old API.
+Sets a ref to the gesture object, allowing for interoperability with the old
+API.
+
+### `withTestId(testID)`
+
+Sets a `testID` property for gesture object, allowing for querying for it in tests.
+
+### `runOnJS(value: boolean)`
+
+When `react-native-reanimated` is installed, the callbacks passed to the gestures are automatically workletized and run on the UI thread when called. This option allows for changing this behavior: when `true`, all the callbacks will be run on the JS thread instead of the UI thread, regardless of whether they are worklets or not.
+Defaults to `false`.
 
 ### `simultaneousWithExternalGesture(otherGesture1, otherGesture2, ...)`
 
