@@ -159,7 +159,7 @@ dependencies {
     if (shouldUseCommonInterfaceFromReanimated()) {
         // Include Reanimated as dependency to load the common interface
         if (isStandaloneProject) {
-            implementation ("com.github.wordpress-mobile:react-native-reanimated:2.4.1-wp-1") {
+            implementation ("com.github.wordpress-mobile:react-native-reanimated:wp-fork-2.9.1-SNAPSHOT") {
                 exclude group:'com.facebook.fbjni' // resolves "Duplicate class com.facebook.jni.CppException"
             }
         } else {
