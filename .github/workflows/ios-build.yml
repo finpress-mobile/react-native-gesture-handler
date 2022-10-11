@@ -12,6 +12,8 @@ jobs:
     strategy:
       matrix:
         working-directory: [example, FabricExample]
+        xcode: ['13.2.1']
+        device: ['iPhone 13']
     concurrency:
       group: ios-${{ github.ref }}
       cancel-in-progress: true
@@ -29,6 +31,10 @@ jobs:
       - name: Install pods
         working-directory: ${{ matrix.working-directory }}/ios
         run: pod install
+      - name: Switch Xcode version to ${{ matrix.xcode }}
+        run: sudo xcode-select --switch /Applications/Xcode_${{ matrix.xcode }}.app
+      - name: Force update Launch Database to prevent issues when opening the Simulator app
+        run: /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer/Applications/Simulator.app
       - name: Build app
         working-directory: ${{ matrix.working-directory }}
         run: yarn ios
