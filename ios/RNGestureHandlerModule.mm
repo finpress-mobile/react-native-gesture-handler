@@ -60,6 +60,11 @@ RCT_EXPORT_MODULE()
 
 - (void)invalidate
 {
+    RNGestureHandlerManager *handlerManager = _manager;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [handlerManager dropAllGestureHandlers];
+    });
+    
     _manager = nil;
     
 #ifdef RN_FABRIC_ENABLED
@@ -170,6 +175,22 @@ RCT_EXPORT_METHOD(handleClearJSResponder)
 {
     [self addOperationBlock:^(RNGestureHandlerManager *manager) {
         [manager handleClearJSResponder];
+    }];
+}
+
+RCT_EXPORT_METHOD(flushOperations)
+{
+    if (_operations.count == 0) {
+        return;
+    }
+
+    NSArray<GestureHandlerOperation> *operations = _operations;
+    _operations = [NSMutableArray new];
+
+    [self.bridge.uiManager addUIBlock:^(__unused RCTUIManager *manager, __unused NSDictionary<NSNumber *, UIView *> *viewRegistry) {
+        for (GestureHandlerOperation operation in operations) {
+            operation(self->_manager);
+        }
     }];
 }
 
