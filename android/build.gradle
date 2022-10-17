@@ -2,13 +2,17 @@ import groovy.json.JsonSlurper
 import java.nio.file.Paths
 
 buildscript {
+    ext.isStandaloneProject = (project == rootProject)
+
     def kotlin_version = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : project.properties['RNGH_kotlinVersion']
 
     repositories {
         mavenCentral()
+        google()
     }
 
     dependencies {
+        classpath("com.android.tools.build:gradle:4.1.0")
         classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version")
     }
 }
@@ -40,10 +44,7 @@ if (isNewArchitectureEnabled()) {
 }
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
-
-def safeExtGet(prop, fallback) {
-    rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
-}
+apply plugin: 'maven-publish'
 
 // Check whether Reanimated 2.3 or higher is installed alongside Gesture Handler
 def shouldUseCommonInterfaceFromReanimated() {
@@ -55,16 +56,19 @@ def shouldUseCommonInterfaceFromReanimated() {
         def (major, minor, patch) = reanimatedVersion.tokenize('.')
         return (Integer.parseInt(major) == 2 && Integer.parseInt(minor) >= 3) || Integer.parseInt(major) == 3
     } else {
-        return false
+        // In Gutenberg, we use a Reanimated version higher than 2.3. Therefore, we have to
+        // assure that the common interface is always used to prevent duplicating the class.
+        return true;
     }
 }
 
 repositories {
     mavenCentral()
+    google()
 }
 
 android {
-    compileSdkVersion safeExtGet("compileSdkVersion", 28)
+    compileSdkVersion 31
 
     // Used to override the NDK path/version on internal CI or by allowing
     // users to customize the NDK path/version from their root project (e.g. for M1 support)
@@ -76,8 +80,8 @@ android {
     }
 
     defaultConfig {
-        minSdkVersion safeExtGet('minSdkVersion', 16)
-        targetSdkVersion safeExtGet('targetSdkVersion', 28)
+        minSdkVersion 21
+        targetSdkVersion 31
         versionCode 1
         versionName "1.0"
         buildConfigField "boolean", "IS_NEW_ARCHITECTURE_ENABLED", isNewArchitectureEnabled().toString()
@@ -119,6 +123,10 @@ android {
         // only the ones that make the build fail (ideally we should only include librngesturehandler_modules but we
         // are only allowed to specify exclude patterns)
         exclude "**/libreact_render*.so"
+
+        // Exclude files to avoid 'duplicate files during packaging' errors
+        // when building an app that incorporates this package as a dependency
+        exclude 'META-INF/android_release.kotlin_module'
     }
 
     // Include "lib/" as sources, unfortunately react-native link can't handle
@@ -148,20 +156,48 @@ android {
     }
 }
 
-def kotlin_version = safeExtGet('kotlinVersion', project.properties['RNGH_kotlinVersion'])
+allprojects {
+    repositories {
+        if (isStandaloneProject) {
+            maven { url "https://a8c-libs.s3.amazonaws.com/android/react-native-mirror" }
+        } else {
+            // When building as a dep, the RN's maven repo is locally in the node_modules folder
+            def nodeModulesPath = "${project.buildDir}/../../node_modules/"
+            maven { url "${nodeModulesPath}/react-native/android" }
+        }
+
+        google()
+        jcenter()
+        mavenCentral()
+        maven { url 'https://jitpack.io' }
+    }
+}
+
+def kotlin_version = rootProject.ext.has('kotlinVersion') ? rootProject.ext.get('kotlinVersion') : project.properties['RNGH_kotlinVersion']
 
 dependencies {
     //noinspection GradleDynamicVersion
     if (isNewArchitectureEnabled()) {
         implementation project(':ReactAndroid')
     } else {
-        implementation 'com.facebook.react:react-native:+'
+        if (isStandaloneProject) {
+            // If this is the root project (e.g. Jitpack), specify a version
+            implementation 'com.facebook.react:react-native:0.69.4'
+        } else {
+            implementation 'com.facebook.react:react-native:+'
+        }
     }
 
     if (shouldUseCommonInterfaceFromReanimated()) {
         // Include Reanimated as dependency to load the common interface
-        implementation (project(':react-native-reanimated')) {
-            exclude group:'com.facebook.fbjni' // resolves "Duplicate class com.facebook.jni.CppException"
+        if (isStandaloneProject) {
+            implementation ("com.github.wordpress-mobile:react-native-reanimated:2.9.1-wp-1") {
+                exclude group:'com.facebook.fbjni' // resolves "Duplicate class com.facebook.jni.CppException"
+            }
+        } else {
+            implementation (project(':react-native-reanimated')) {
+                exclude group:'com.facebook.fbjni' // resolves "Duplicate class com.facebook.jni.CppException"
+            }
         }
     }
 
@@ -177,5 +213,17 @@ if (isNewArchitectureEnabled()) {
         codegenDir = rootProject.file(findNodeModulePath(rootProject.rootDir, "react-native-codegen") ?: "../node_modules/react-native-codegen/")
         libraryName = "rngesturehandler"
         codegenJavaPackageName = "com.swmansion.gesturehandler"
+    }
+}
+
+afterEvaluate {
+    publishing {
+        publications {
+            release(MavenPublication) {
+                from components.release
+                groupId = 'com.github.wordpress-mobile'
+                artifactId = 'react-native-gesture-handler'
+            }
+        }
     }
 }

@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        working-directory: [example, FabricExample]
+        working-directory: [example]
     concurrency:
       group: android-${{ github.ref }}
       cancel-in-progress: true
